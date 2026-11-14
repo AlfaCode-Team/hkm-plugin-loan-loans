@@ -1,6 +1,6 @@
 {
     "name": "loan-loans",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "kernel": "^1.21.0",
     "solves": "loans.management",
     "type": "module",
