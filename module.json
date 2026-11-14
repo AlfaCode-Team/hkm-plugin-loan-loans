@@ -1,0 +1,89 @@
+{
+    "name": "loan-loans",
+    "version": "1.0.0",
+    "kernel": "^1.21.0",
+    "solves": "loans.management",
+    "type": "module",
+    "requires": [
+        "database.management",
+        "sync.offline"
+    ],
+    "exposes": [
+        "Plugins\\LoanLoans\\API\\Contracts\\LoanServiceContract"
+    ],
+    "routePrefix": "/api/loans",
+    "routeFilters": [
+        "auth"
+    ],
+    "routes": [
+        {
+            "method": "GET",
+            "path": "",
+            "handler": "Plugins\\LoanLoans\\Infrastructure\\Http\\Controllers\\LoanController@index",
+            "name": "loans.index"
+        },
+        {
+            "method": "POST",
+            "path": "",
+            "handler": "Plugins\\LoanLoans\\Infrastructure\\Http\\Controllers\\LoanController@store",
+            "name": "loans.store"
+        },
+        {
+            "method": "GET",
+            "path": "/{id:num}",
+            "handler": "Plugins\\LoanLoans\\Infrastructure\\Http\\Controllers\\LoanController@show",
+            "name": "loans.show"
+        },
+        {
+            "method": "PUT",
+            "path": "/{id:num}",
+            "handler": "Plugins\\LoanLoans\\Infrastructure\\Http\\Controllers\\LoanController@update",
+            "name": "loans.update"
+        },
+        {
+            "method": "DELETE",
+            "path": "/{id:num}",
+            "handler": "Plugins\\LoanLoans\\Infrastructure\\Http\\Controllers\\LoanController@destroy",
+            "name": "loans.destroy"
+        },
+        {
+            "method": "POST",
+            "path": "/{id:num}/late",
+            "handler": "Plugins\\LoanLoans\\Infrastructure\\Http\\Controllers\\LoanController@markLate",
+            "name": "loans.late"
+        },
+        {
+            "method": "POST",
+            "path": "/{id:num}/cure",
+            "handler": "Plugins\\LoanLoans\\Infrastructure\\Http\\Controllers\\LoanController@cure",
+            "name": "loans.cure"
+        },
+        {
+            "method": "POST",
+            "path": "/{id:num}/paid",
+            "handler": "Plugins\\LoanLoans\\Infrastructure\\Http\\Controllers\\LoanController@markPaid",
+            "name": "loans.paid"
+        },
+        {
+            "method": "POST",
+            "path": "/{id:num}/close",
+            "handler": "Plugins\\LoanLoans\\Infrastructure\\Http\\Controllers\\LoanController@close",
+            "name": "loans.close"
+        },
+        {
+            "method": "POST",
+            "path": "/{id:num}/review",
+            "handler": "Plugins\\LoanLoans\\Infrastructure\\Http\\Controllers\\LoanController@flagForReview",
+            "name": "loans.review"
+        },
+        {
+            "method": "POST",
+            "path": "/{id:num}/review/clear",
+            "handler": "Plugins\\LoanLoans\\Infrastructure\\Http\\Controllers\\LoanController@clearReview",
+            "name": "loans.review.clear"
+        }
+    ],
+    "emits": [],
+    "documentation": "Loans, their instalment schedule and their timeline. Giving a loan writes the plan; the balance figures on a loan belong to the payments ledger and are returned as stored. Every write takes a sync revision so handsets receive it.",
+    "config": []
+}
