@@ -166,6 +166,50 @@ final class LoanDomainTest extends TestCase
         ];
     }
 
+    /**
+     * `imported` must survive the whole write → read → write cycle.
+     *
+     * `toRow()` is an explicit column list that does NOT spread `$details`,
+     * and `reconstitute()` builds `$details` key by key. So a flag can be
+     * accepted on create, stored correctly, and then be dropped the first time
+     * the loan is EDITED — which for this flag would quietly move a historical
+     * book into the cash reports one loan at a time. Hence a round-trip test
+     * rather than a create test.
+     */
+    public function test_imported_is_written_as_a_flag_and_survives_a_round_trip(): void
+    {
+        $given = new \DateTimeImmutable('2026-11-13');
+        $terms = LoanTerms::of(1_000_000, '10', PaymentType::Monthly, 3, $given);
+        $plan  = ScheduleGenerator::generate($terms->totalToBePaid, 3, PaymentType::Monthly, $given);
+        $at    = new \DateTimeImmutable('2026-11-13 09:00:00');
+
+        $imported = Loan::originate(1, 'LN-1', 1, 'Aminah', 1, $terms, $plan, ['imported' => true], $at);
+        self::assertSame(1, $imported->toRow()['imported'], 'an imported loan writes 1');
+
+        // The read path must carry it, or an edit silently reclassifies the loan.
+        $again = Loan::reconstitute($imported->toRow());
+        self::assertSame(1, $again->toRow()['imported'], 'imported survives hydration');
+
+        // And the default must be the safe direction: NOT imported.
+        $real = Loan::originate(2, 'LN-2', 1, 'Aminah', 1, $terms, $plan, [], $at);
+        self::assertSame(0, $real->toRow()['imported'], 'an ordinary loan writes 0');
+        self::assertSame(0, Loan::reconstitute($real->toRow())->toRow()['imported']);
+    }
+
+    /** A truthy non-boolean must not be taken as "imported" by accident. */
+    public function test_imported_coerces_rather_than_storing_whatever_arrived(): void
+    {
+        $given = new \DateTimeImmutable('2026-11-13');
+        $terms = LoanTerms::of(500_000, '5', PaymentType::Weekly, 4, $given);
+        $plan  = ScheduleGenerator::generate($terms->totalToBePaid, 4, PaymentType::Weekly, $given);
+        $at    = new \DateTimeImmutable('2026-11-13 09:00:00');
+
+        foreach ([['1', 1], [1, 1], [true, 1], ['', 0], [0, 0], [false, 0], [null, 0]] as [$sent, $stored]) {
+            $loan = Loan::originate(3, 'LN-3', 1, 'A', 1, $terms, $plan, ['imported' => $sent], $at);
+            self::assertSame($stored, $loan->toRow()['imported'], 'imported=' . var_export($sent, true));
+        }
+    }
+
     private function originate(): Loan
     {
         $given = new \DateTimeImmutable('2026-11-13');

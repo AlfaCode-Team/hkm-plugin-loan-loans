@@ -175,6 +175,46 @@ final class TestDatabase
             $pdo->exec('CREATE DATABASE ' . $quoted);
         });
 
+        // From here the database EXISTS, and a failure below would leak it: a
+        // throw means provision() never returns, so no test ever holds the
+        // handle that destroy() is called on. Thirty-nine databases accumulated
+        // on two servers exactly this way, every one of them from a run that
+        // died inside migrate().
+        //
+        // The drop is safe to do here and nowhere else: this scope minted the
+        // name moments ago and holds it in a local, so it is identified
+        // positively rather than matched against a pattern. The original
+        // failure is re-thrown untouched — cleaning up must not replace the
+        // error that explains what went wrong.
+        try {
+            return self::connect($driver, $name, $server, $paths);
+        } catch (\Throwable $e) {
+            try {
+                self::withAdminConnection($driver, $server, static function (PDO $pdo) use ($driver, $name): void {
+                    $quoted = $driver === 'mysql' ? '`' . $name . '`' : '"' . $name . '"';
+                    $pdo->exec('DROP DATABASE IF EXISTS ' . $quoted);
+                });
+            } catch (\Throwable) {
+                // The server is already unhappy. Reporting a second failure
+                // here would bury the first one, which is the useful one.
+            }
+
+            throw $e;
+        }
+    }
+
+    /**
+     * Migrate the freshly created database and wrap it in a port.
+     *
+     * Split out of server() so every statement that can fail AFTER the
+     * CREATE sits inside one try, with nothing between the create and the
+     * guard.
+     *
+     * @param array{host: string, port: int, username: string, password: string, admin: string} $server
+     * @param list<string> $paths
+     */
+    private static function connect(string $driver, string $name, array $server, array $paths): self
+    {
         self::migrate([
             'driver'   => $driver,
             'host'     => $server['host'],

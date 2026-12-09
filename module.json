@@ -1,6 +1,6 @@
 {
     "name": "loan-loans",
-    "version": "1.0.1",
+    "version": "1.1.0",
     "kernel": "^1.21.0",
     "solves": "loans.management",
     "type": "module",
@@ -23,10 +23,40 @@
             "name": "loans.index"
         },
         {
+            "method": "GET",
+            "path": "/eligibility",
+            "handler": "Plugins\\LoanLoans\\Infrastructure\\Http\\Controllers\\LoanController@eligibility",
+            "name": "loans.eligibility"
+        },
+        {
+            "method": "POST",
+            "path": "/quote",
+            "handler": "Plugins\\LoanLoans\\Infrastructure\\Http\\Controllers\\LoanController@quote",
+            "name": "loans.quote"
+        },
+        {
             "method": "POST",
             "path": "",
             "handler": "Plugins\\LoanLoans\\Infrastructure\\Http\\Controllers\\LoanController@store",
             "name": "loans.store"
+        },
+        {
+            "method": "GET",
+            "path": "/{id:num}/installments",
+            "handler": "Plugins\\LoanLoans\\Infrastructure\\Http\\Controllers\\LoanController@installments",
+            "name": "loans.installments"
+        },
+        {
+            "method": "GET",
+            "path": "/{id:num}/timeline",
+            "handler": "Plugins\\LoanLoans\\Infrastructure\\Http\\Controllers\\LoanController@timeline",
+            "name": "loans.timeline"
+        },
+        {
+            "method": "GET",
+            "path": "/{id:num}/position",
+            "handler": "Plugins\\LoanLoans\\Infrastructure\\Http\\Controllers\\LoanController@position",
+            "name": "loans.position"
         },
         {
             "method": "GET",
@@ -45,6 +75,12 @@
             "path": "/{id:num}",
             "handler": "Plugins\\LoanLoans\\Infrastructure\\Http\\Controllers\\LoanController@destroy",
             "name": "loans.destroy"
+        },
+        {
+            "method": "POST",
+            "path": "/{id:num}/penalties/accrue",
+            "handler": "Plugins\\LoanLoans\\Infrastructure\\Http\\Controllers\\LoanController@accruePenalties",
+            "name": "loans.penalties.accrue"
         },
         {
             "method": "POST",
@@ -84,6 +120,6 @@
         }
     ],
     "emits": [],
-    "documentation": "Loans, their instalment schedule and their timeline. Giving a loan writes the plan; the balance figures on a loan belong to the payments ledger and are returned as stored. Every write takes a sync revision so handsets receive it.",
+    "documentation": "Loans, their instalment schedule and their timeline. Giving a loan writes the plan. The server owns the payments ledger: late-fee accrual, payment allocation and reversal are derived here, not computed on a device. Every write takes a sync revision so handsets receive it.",
     "config": []
 }

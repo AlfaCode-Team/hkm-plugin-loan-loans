@@ -16,6 +16,7 @@ use AlfacodeTeam\PhpServicePlatform\Kernel\Ports\DatabasePort;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Ports\SystemClock;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Security\Identity;
 use Plugins\LoanLoans\API\Contracts\LoanServiceContract;
+use Plugins\LoanLoans\Application\Services\LoanLedger;
 use Plugins\LoanLoans\Application\Services\LoanService;
 use Plugins\LoanLoans\Infrastructure\Http\Controllers\LoanController;
 use Plugins\LoanLoans\Infrastructure\Persistence\LegacyIdAllocator;
@@ -76,6 +77,21 @@ final class Provider implements ModuleContract
         $container->bind(
             LoanServiceContract::class,
             static fn($c): LoanService => new LoanService(
+                loans:        $c->make(LoanRepository::class),
+                installments: $c->make(LoanInstallmentRepository::class),
+                timeline:     $c->make(LoanTimelineRepository::class),
+                ids:          $c->make(LegacyIdAllocator::class),
+                revisions:    $c->make(SyncRevisionContract::class),
+                transaction:  $c->make(TransactionManager::class),
+                clock:        $c->has(ClockPort::class) ? $c->make(ClockPort::class) : new SystemClock(),
+                identity:     $c->make(Identity::class),
+                ledger:       $c->make(LoanLedger::class),
+            ),
+        );
+
+        $container->bindInternal(
+            LoanLedger::class,
+            static fn($c): LoanLedger => new LoanLedger(
                 loans:        $c->make(LoanRepository::class),
                 installments: $c->make(LoanInstallmentRepository::class),
                 timeline:     $c->make(LoanTimelineRepository::class),

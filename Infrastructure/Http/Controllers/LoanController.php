@@ -26,6 +26,38 @@ final class LoanController
         return Response::json($this->loans->show((int) $id));
     }
 
+    public function installments(Request $request, string $id): Response
+    {
+        return Response::json($this->loans->installments((int) $id));
+    }
+
+    public function timeline(Request $request, string $id): Response
+    {
+        return Response::json($this->loans->timeline((int) $id));
+    }
+
+    public function position(Request $request, string $id): Response
+    {
+        return Response::json($this->loans->position((int) $id));
+    }
+
+    public function accruePenalties(Request $request, string $id): Response
+    {
+        $asOf = $request->input('as_of');
+
+        return Response::json($this->loans->accruePenalties((int) $id, is_string($asOf) ? $asOf : null));
+    }
+
+    public function eligibility(Request $request): Response
+    {
+        return Response::json($this->loans->eligibility($request->queryAll()));
+    }
+
+    public function quote(Request $request): Response
+    {
+        return Response::json($this->loans->quote($request->all()));
+    }
+
     public function store(Request $request): Response
     {
         return Response::json($this->loans->create($request->all()), 201);

@@ -19,6 +19,9 @@ final class LoanInstallmentRepository extends SyncedTableRepository
         return 'loan_installments';
     }
 
+    /** Columns the ledger may write on a schedule line. The plan itself (amount, due date) is never one of them. */
+    private const array LEDGER_WRITABLE = ['paid_amount', 'status', 'paid_date', 'penalty_units', 'penalty_applied'];
+
     /** @return list<array<string, mixed>> */
     public function forLoan(int $loanId): array
     {
@@ -36,6 +39,22 @@ final class LoanInstallmentRepository extends SyncedTableRepository
     public function insert(array $row, int $rev, string $device, string $now): void
     {
         $this->guard('insert instalment', fn() => $this->insertRow($row, $rev, $device, $now));
+    }
+
+    /**
+     * The ledger's write path for an instalment: what it paid, its state, and its
+     * fee watermark. Only the LoanLedger calls this, under the revision lock.
+     *
+     * @param array<string, mixed> $columns  a subset of LEDGER_WRITABLE
+     */
+    public function setColumns(int $id, array $columns, int $rev, string $device, string $now): void
+    {
+        $unknown = array_diff(array_keys($columns), self::LEDGER_WRITABLE);
+        if ($unknown !== []) {
+            throw new \LogicException('Not an instalment ledger column: ' . implode(', ', $unknown));
+        }
+
+        $this->guard('update instalment', fn() => $this->updateRow($id, $columns, $rev, $device, $now));
     }
 
     public function tombstoneForLoan(int $loanId, int $rev, string $device, string $now): void

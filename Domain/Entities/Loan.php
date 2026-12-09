@@ -8,6 +8,9 @@ use Plugins\LoanLoans\Domain\ValueObjects\InstallmentPlan;
 use Plugins\LoanLoans\Domain\ValueObjects\LoanStatus;
 use Plugins\LoanLoans\Domain\ValueObjects\LoanTerms;
 use Plugins\LoanLoans\Domain\ValueObjects\PaymentType;
+use Plugins\LoanLoans\Domain\ValueObjects\PenaltyCadence;
+use Plugins\LoanLoans\Domain\ValueObjects\PenaltyTerms;
+use Plugins\LoanLoans\Domain\ValueObjects\PenaltyType;
 use Plugins\LoanLoans\Domain\ValueObjects\TimelineEvent;
 
 /**
@@ -47,8 +50,14 @@ final class Loan
     private const array ON_CREATE = [
         'field_officer_id', 'field_officer_name', 'given_by',
         'loan_product', 'loan_purpose', 'notes', 'security',
-        'office_charge_config', 'late_payment_penalty', 'late_penalty_config',
+        'office_charge_config', 'penalty',
         'agreement_uploaded', 'agreement_path', 'signatures',
+        // Was this loan LENT by this business, or only written down as
+        // already owed? An owner joining the product enters their existing
+        // paper book so clients' balances are right, and that entry must not
+        // claim the business paid the money out. An imported loan is excluded
+        // from every CASH report and included in every BALANCE one.
+        'imported',
     ];
 
     private const string DATE      = 'Y-m-d';
@@ -126,10 +135,16 @@ final class Loan
             throw new \DomainException('Not accepted when a loan is given: ' . implode(', ', $unknown) . '.');
         }
 
-        $lateFee = (int) ($details['late_payment_penalty'] ?? 0);
-        if ($lateFee < 0) {
-            throw new \DomainException('A late payment penalty cannot be negative.');
-        }
+        // The penalty is validated as a whole, here, and stored as typed columns. The
+        // stored number's meaning follows from `penalty_type` and nothing else.
+        $p = $details['penalty'] ?? ['type' => 'fixed', 'value' => 0, 'cadence' => 'once', 'grace_days' => 0, 'cap' => null];
+        $penalty = PenaltyTerms::v2(
+            PenaltyType::from((string) $p['type']),
+            (int) $p['value'],
+            PenaltyCadence::from((string) $p['cadence']),
+            (int) $p['grace_days'],
+            $p['cap'] === null ? null : (int) $p['cap'],
+        );
 
         $given = $terms->givenDate->format(self::DATE);
         $first = $schedule[0];
@@ -170,8 +185,10 @@ final class Loan
                 'days_overdue'           => null,
                 'office_charge'          => $terms->officeCharge,
                 'office_charge_config'   => $details['office_charge_config'] ?? null,
-                'late_payment_penalty'   => $lateFee,
-                'late_penalty_config'    => $details['late_penalty_config'] ?? null,
+                'penalty_columns'        => $penalty->toColumns() + [
+                    'late_payment_penalty' => $penalty->value,
+                    'late_penalty_config'  => self::encode($penalty->compatConfig()),
+                ],
                 'loan_product'           => self::optionalString($details['loan_product'] ?? null),
                 'loan_purpose'           => self::optionalString($details['loan_purpose'] ?? null),
                 'notes'                  => self::optionalString($details['notes'] ?? null),
@@ -179,6 +196,11 @@ final class Loan
                 'agreement_uploaded'     => (bool) ($details['agreement_uploaded'] ?? false),
                 'agreement_path'         => self::optionalString($details['agreement_path'] ?? null),
                 'signatures'             => $details['signatures'] ?? null,
+                // Defaults FALSE, which is the safe direction: an import
+                // wrongly recorded as real money shows up as a one-day spike
+                // somebody notices, while a real disbursement wrongly marked
+                // imported would silently vanish from the cash reports.
+                'imported'               => (bool) ($details['imported'] ?? false),
             ],
         );
 
@@ -205,8 +227,19 @@ final class Loan
             'days_overdue'            => self::optionalInt($row['days_overdue'] ?? null),
             'office_charge'           => (int) ($row['office_charge'] ?? 0),
             'office_charge_config'    => self::decode($row['office_charge_config'] ?? null),
-            'late_payment_penalty'    => (int) ($row['late_payment_penalty'] ?? 0),
-            'late_penalty_config'     => self::decode($row['late_penalty_config'] ?? null),
+            // Carried through exactly as stored. A version-1 row keeps its legacy
+            // pair, and amending it must never rewrite the fee terms it was given.
+            'penalty_columns'         => [
+                'penalty_terms_version' => (int) ($row['penalty_terms_version'] ?? 1),
+                'late_payment_penalty'  => (int) ($row['late_payment_penalty'] ?? 0),
+                'late_penalty_config'   => isset($row['late_penalty_config']) && $row['late_penalty_config'] !== ''
+                    ? (is_string($row['late_penalty_config']) ? $row['late_penalty_config'] : self::encode($row['late_penalty_config']))
+                    : null,
+                'penalty_type'          => self::optionalString($row['penalty_type'] ?? null),
+                'penalty_cadence'       => self::optionalString($row['penalty_cadence'] ?? null),
+                'penalty_grace_days'    => self::optionalInt($row['penalty_grace_days'] ?? null),
+                'penalty_cap'           => self::optionalInt($row['penalty_cap'] ?? null),
+            ],
             'loan_product'            => self::optionalString($row['loan_product'] ?? null),
             'loan_purpose'            => self::optionalString($row['loan_purpose'] ?? null),
             'notes'                   => self::optionalString($row['notes'] ?? null),
@@ -214,6 +247,13 @@ final class Loan
             'agreement_uploaded'      => (bool) ($row['agreement_uploaded'] ?? false),
             'agreement_path'          => self::optionalString($row['agreement_path'] ?? null),
             'signatures'              => self::decode($row['signatures'] ?? null),
+            // MUST be carried through hydration. `toRow()` writes every column
+            // from `$details`, so a key missing here is written back as its
+            // default — and the default is false. Omitting it would make any
+            // EDIT of an imported loan silently reclassify it as real money
+            // lent that day, putting a historical book into the cash reports
+            // one loan at a time, with nothing to show which.
+            'imported'                => (bool) ($row['imported'] ?? false),
         ];
 
         return new self(
@@ -275,8 +315,7 @@ final class Loan
             'days_overdue'            => $this->details['days_overdue'],
             'office_charge'           => $this->details['office_charge'],
             'office_charge_config'    => self::encode($this->details['office_charge_config']),
-            'late_payment_penalty'    => $this->details['late_payment_penalty'],
-            'late_penalty_config'     => self::encode($this->details['late_penalty_config']),
+            ...$this->details['penalty_columns'],
             'penalty_charged'         => $this->penaltyCharged,
             'penalty_paid'            => $this->penaltyPaid,
             'field_officer_id'        => $this->fieldOfficerId,
@@ -290,6 +329,9 @@ final class Loan
             'agreement_path'          => $this->details['agreement_path'],
             'signatures'              => self::encode($this->details['signatures']),
             'needs_review'            => $this->needsReview ? 1 : 0,
+            // Written as 1/0 like every other boolean on this row: SQLite has
+            // no boolean type and SQL Server will not accept PHP's `true`.
+            'imported'                => ($this->details['imported'] ?? false) ? 1 : 0,
         ];
     }
 

@@ -16,11 +16,22 @@ namespace Plugins\LoanLoans\Infrastructure\Persistence;
 final class LoanRepository extends SyncedTableRepository
 {
     /** Columns this table stores as a BOOLEAN. */
-    private const array BOOLEANS = ['agreement_uploaded', 'needs_review'];
+    private const array BOOLEANS = ['agreement_uploaded', 'needs_review', 'imported'];
 
     private const array LEDGER_OWNED = [
         'paid_so_far', 'loan_balance', 'paid_installments',
         'penalty_charged', 'penalty_paid', 'next_due_date',
+    ];
+
+    /**
+     * Columns the ledger may write. Deliberately wider than LEDGER_OWNED: `status`
+     * and `days_overdue` are derived from the schedule by the ledger, and
+     * `needs_review` is set when the fee terms cannot be trusted. Everything else
+     * on a loan row is written by origination or amendment, never by the ledger.
+     */
+    private const array LEDGER_WRITABLE = [
+        'paid_so_far', 'loan_balance', 'paid_installments', 'penalty_charged',
+        'penalty_paid', 'next_due_date', 'status', 'days_overdue', 'needs_review',
     ];
 
     /** Every read excludes tombstones. A deleted loan is absent from listings and lookups alike. */
@@ -54,7 +65,7 @@ final class LoanRepository extends SyncedTableRepository
     }
 
     /**
-     * @param  array{statuses: list<string>, branch_id: ?int, field_officer_id: ?int, customer_id: ?int, overdue: bool} $filters
+     * @param  array{statuses: list<string>, branch_id: ?int, field_officer_id: ?int, customer_id: ?int, overdue: bool, q?: ?string, from?: ?string, to?: ?string} $filters
      * @return array{rows: list<array<string, mixed>>, total: int}
      */
     public function search(array $filters, string $today, int $limit, int $offset): array
@@ -83,7 +94,32 @@ final class LoanRepository extends SyncedTableRepository
     }
 
     /**
-     * @param  array{statuses: list<string>, branch_id: ?int, field_officer_id: ?int, customer_id: ?int, overdue: bool} $filters
+     * The loan a customer is still paying: active or late, and live. Only these
+     * block a new loan (v1's rule, `openLoanFor`). A paid or closed loan does
+     * not, so a customer who has cleared one may borrow again.
+     *
+     * The most recently given comes first, so the answer is the same on every
+     * driver should a customer ever hold two open rows.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function findOpenForCustomer(int $customerId): ?array
+    {
+        return $this->guard('read open loan for customer', function () use ($customerId): ?array {
+            $row = $this->db->queryOne(
+                "SELECT * FROM loans WHERE customer_id = :customer AND status IN ('active', 'late') AND "
+                . self::LIVE
+                . ' ORDER BY given_date DESC, id DESC'
+                . SqlDialect::of($this->db)->page(1, 0),
+                ['customer' => $customerId],
+            );
+
+            return $row === null ? null : $this->normalise($row);
+        });
+    }
+
+    /**
+     * @param  array{statuses: list<string>, branch_id: ?int, field_officer_id: ?int, customer_id: ?int, overdue: bool, q?: ?string, from?: ?string, to?: ?string} $filters
      * @return array{0: string, 1: array<string, mixed>}
      */
     private function criteria(array $filters, string $today): array
@@ -118,6 +154,27 @@ final class LoanRepository extends SyncedTableRepository
             $params['today'] = $today;
         }
 
+        // Free text: the customer's name or the loan number. Each named
+        // placeholder appears once; the same term is bound under two names.
+        if (($filters['q'] ?? null) !== null) {
+            $like = LikePattern::contains($filters['q']);
+
+            $where[] = "(LOWER(customer_name) LIKE :q_name ESCAPE '" . LikePattern::ESCAPE . "'"
+                . " OR LOWER(loan_number) LIKE :q_number ESCAPE '" . LikePattern::ESCAPE . "')";
+            $params['q_name']   = $like;
+            $params['q_number'] = $like;
+        }
+
+        // The given date is a DATE column and both bounds are inclusive.
+        if (($filters['from'] ?? null) !== null) {
+            $where[]             = 'given_date >= :given_from';
+            $params['given_from'] = $filters['from'];
+        }
+        if (($filters['to'] ?? null) !== null) {
+            $where[]           = 'given_date <= :given_to';
+            $params['given_to'] = $filters['to'];
+        }
+
         return [implode(' AND ', $where), $params];
     }
 
@@ -133,6 +190,23 @@ final class LoanRepository extends SyncedTableRepository
         $columns = array_diff_key($row, array_flip(self::LEDGER_OWNED + ['id']));
 
         $this->guard('update loan', fn() => $this->updateRow($id, $columns, $rev, $device, $now));
+    }
+
+    /**
+     * The ledger's write path: the columns the payments ledger owns, and nothing
+     * else. Only the LoanLedger calls this, inside a transaction that holds the
+     * revision lock, so these figures are read and written as one unit.
+     *
+     * @param array<string, mixed> $columns  a subset of LEDGER_WRITABLE
+     */
+    public function setLedger(int $id, array $columns, int $rev, string $device, string $now): void
+    {
+        $unknown = array_diff(array_keys($columns), self::LEDGER_WRITABLE);
+        if ($unknown !== []) {
+            throw new \LogicException('Not a ledger column: ' . implode(', ', $unknown));
+        }
+
+        $this->guard('update loan ledger', fn() => $this->updateRow($id, $columns, $rev, $device, $now));
     }
 
     public function tombstone(int $id, int $rev, string $device, string $now): void

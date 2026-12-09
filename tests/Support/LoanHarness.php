@@ -7,6 +7,7 @@ namespace Tests\Unit\Plugins\LoanLoans\Support;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Database\TransactionManager;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Ports\DatabasePort;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Security\Identity;
+use Plugins\LoanLoans\Application\Services\LoanLedger;
 use Plugins\LoanLoans\Application\Services\LoanService;
 use Plugins\LoanLoans\Infrastructure\Persistence\LegacyIdAllocator;
 use Plugins\LoanLoans\Infrastructure\Persistence\LoanInstallmentRepository;
@@ -54,6 +55,22 @@ final class LoanHarness
                 roles: ['officer'],
                 permissions: [],
                 tokenType: 'jwt',
+            ),
+            ledger:       new LoanLedger(
+                loans:        new LoanRepository($this->db),
+                installments: new LoanInstallmentRepository($this->db),
+                timeline:     new LoanTimelineRepository($this->db),
+                ids:          new LegacyIdAllocator($this->db),
+                revisions:    new RevisionRepository($this->db),
+                transaction:  new TransactionManager($this->db),
+                clock:        $this->clock,
+                identity:     new Identity(
+                    userId: $userId,
+                    tenantId: 'tenant-test',
+                    roles: ['officer'],
+                    permissions: [],
+                    tokenType: 'jwt',
+                ),
             ),
         );
     }
